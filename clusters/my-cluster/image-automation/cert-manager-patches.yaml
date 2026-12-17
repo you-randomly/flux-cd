@@ -33,7 +33,7 @@ metadata:
   namespace: cert-manager
 spec:
   inputs:
-    - version: "1.21.0" # {"$imagepolicy": "flux-system:cert-manager-chart:tag"}
+    - version: "1.22.0" # {"$imagepolicy": "flux-system:cert-manager-chart:tag"}
   resources:
     - apiVersion: fluxcd.controlplane.io/v1
       kind: ResourceSetInputProvider
