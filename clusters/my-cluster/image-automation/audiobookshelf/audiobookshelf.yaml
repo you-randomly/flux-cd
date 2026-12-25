@@ -1,6 +1,6 @@
 # Combined image update automation for audiobookshelf:
 # 1. ImageRepository + ImagePolicy watch only minor/major (.0) releases (>=2.27.0)
-#    so ImageUpdateAutomation proposes minor/major bumps on the flux-image-updates branch.
+#    so ImageUpdateAutomation proposes minor/major bumps on the flux-updates/audiobookshelf branch.
 # 2. ResourceSet/audiobookshelf-version templates "~<< inputs.version >>" into the
 #    ResourceSetInputProvider so patch releases (e.g. 2.27.x / 2.37.x) roll out automatically in-cluster.
 apiVersion: image.toolkit.fluxcd.io/v1
@@ -140,3 +140,33 @@ spec:
                 persistentVolumeClaim:
                   claimName: audiobookshelf
             restartPolicy: Always
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: audiobookshelf
+  namespace: flux-system
+spec:
+  interval: 30m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  git:
+    checkout:
+      ref:
+        branch: main
+    commit:
+      author:
+        name: fluxcdbot
+        email: fluxcdbot@users.noreply.github.com
+      messageTemplate: |
+        chore(audiobookshelf): automated image update
+
+        {{ range .Changed.Changes -}}
+        - {{ .OldValue }} -> {{ .NewValue }}
+        {{ end -}}
+    push:
+      branch: flux-updates/audiobookshelf
+  update:
+    path: ./clusters/my-cluster/image-automation/audiobookshelf
+    strategy: Setters

@@ -3,15 +3,20 @@ name: Flux Image Update PR
 on:
   push:
     branches:
-      - flux-image-updates
+      - 'flux-updates/**'
   workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Optional flux-updates/<app> branch (leave empty to sync all)'
+        required: false
+        type: string
 
 permissions:
   contents: read
   pull-requests: write
 
 concurrency:
-  group: flux-image-update-pr
+  group: flux-image-update-pr-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -26,49 +31,78 @@ jobs:
       - name: Create or update PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_BRANCH: ${{ inputs.branch }}
         run: |
           set -euo pipefail
 
           git fetch origin main
 
-          if ! git fetch origin flux-image-updates:refs/remotes/origin/flux-image-updates; then
-            echo "Branch flux-image-updates does not exist yet; nothing to do."
-            exit 0
-          fi
-
-          COMMIT_COUNT=$(git rev-list --count origin/main..origin/flux-image-updates)
-          if [ "$COMMIT_COUNT" -eq 0 ]; then
-            echo "Branch flux-image-updates has no commits ahead of main; nothing to do."
-            exit 0
-          fi
-
-          {
-            echo 'Automated update proposed by Flux `ImageUpdateAutomation`.'
-            echo
-            echo '### Changed files'
-            git diff --name-only origin/main...origin/flux-image-updates | sed 's/.*/- `&`/'
-            echo
-            echo '### Diff'
-            echo '```diff'
-            git diff -U0 origin/main...origin/flux-image-updates | awk '
-              NR <= 120 { print }
-              END { if (NR > 120) print "... (diff truncated at 120 lines)" }
-            '
-            echo '```'
-            echo
-            echo '### Commits'
-            git log --reverse --format="COMMIT_START- %h (%ad) %s%n%b" --date=short origin/main..origin/flux-image-updates | awk '
-              /^COMMIT_START/ { sub(/^COMMIT_START/, ""); print; next }
-              NF { print "  " $0 }
-            '
-          } > /tmp/pr-body.md
-
-          EXISTING_PR=$(gh pr list --base main --head flux-image-updates --state open --json number --jq '.[0].number // empty')
-
-          if [ -n "$EXISTING_PR" ]; then
-            echo "Updating existing PR #$EXISTING_PR"
-            gh pr edit "$EXISTING_PR" --title "chore: automated image update" --body-file /tmp/pr-body.md
+          BRANCHES=()
+          if [ "$EVENT_NAME" = "push" ]; then
+            BRANCHES+=("$REF_NAME")
+          elif [ -n "$INPUT_BRANCH" ]; then
+            if [[ ! "$INPUT_BRANCH" =~ ^flux-updates/[A-Za-z0-9._/-]+$ ]]; then
+              echo "Error: branch '$INPUT_BRANCH' must match ^flux-updates/[A-Za-z0-9._/-]+$" >&2
+              exit 1
+            fi
+            BRANCHES+=("$INPUT_BRANCH")
           else
-            echo "Creating new PR for flux-image-updates"
-            gh pr create --base main --head flux-image-updates --title "chore: automated image update" --body-file /tmp/pr-body.md
+            while IFS= read -r b; do
+              [ -n "$b" ] && BRANCHES+=("$b")
+            done < <(git ls-remote --heads origin 'flux-updates/*' | awk '{sub(/^refs\/heads\//, "", $2); print $2}')
           fi
+
+          if [ "${#BRANCHES[@]}" -eq 0 ]; then
+            echo "No flux-updates/* branches found; nothing to do."
+            exit 0
+          fi
+
+          for BRANCH in "${BRANCHES[@]}"; do
+            APP="${BRANCH#flux-updates/}"
+            echo "Processing branch: $BRANCH (app: $APP)"
+
+            if ! git fetch origin "refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"; then
+              echo "Branch $BRANCH does not exist on origin; skipping."
+              continue
+            fi
+
+            COMMIT_COUNT=$(git rev-list --count "origin/main..origin/${BRANCH}")
+            if [ "$COMMIT_COUNT" -eq 0 ]; then
+              echo "Branch $BRANCH has no commits ahead of main; skipping."
+              continue
+            fi
+
+            {
+              echo "Automated update for **${APP}** proposed by Flux \`ImageUpdateAutomation\`."
+              echo
+              echo '### Changed files'
+              git diff --name-only "origin/main...origin/${BRANCH}" | sed 's/.*/- `&`/'
+              echo
+              echo '### Diff'
+              echo '```diff'
+              git diff -U0 "origin/main...origin/${BRANCH}" | awk '
+                NR <= 120 { print }
+                END { if (NR > 120) print "... (diff truncated at 120 lines)" }
+              '
+              echo '```'
+              echo
+              echo '### Commits'
+              git log --reverse --format="COMMIT_START- %h (%ad) %s%n%b" --date=short "origin/main..origin/${BRANCH}" | awk '
+                /^COMMIT_START/ { sub(/^COMMIT_START/, ""); print; next }
+                NF { print "  " $0 }
+              '
+            } > /tmp/pr-body.md
+
+            TITLE="chore(${APP}): automated update"
+            EXISTING_PR=$(gh pr list --base main --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+
+            if [ -n "$EXISTING_PR" ]; then
+              echo "Updating existing PR #$EXISTING_PR for $BRANCH"
+              gh pr edit "$EXISTING_PR" --title "$TITLE" --body-file /tmp/pr-body.md
+            else
+              echo "Creating new PR for $BRANCH"
+              gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file /tmp/pr-body.md
+            fi
+          done

@@ -1,6 +1,6 @@
 # Combined Helm update automation for cert-manager:
 # 1. ImageRepository + ImagePolicy watch only minor/major (.0) releases (>=1.21.0)
-#    so ImageUpdateAutomation proposes minor/major bumps on the flux-image-updates branch.
+#    so ImageUpdateAutomation proposes minor/major bumps on the flux-updates/cert-manager branch.
 # 2. ResourceSet/cert-manager-version templates "~<< inputs.version >>" into the
 #    ResourceSetInputProvider so patch releases (v1.21.x) are applied automatically in-cluster.
 apiVersion: image.toolkit.fluxcd.io/v1
@@ -97,3 +97,33 @@ spec:
             retries: 3
         values:
           installCRDs: true
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: cert-manager
+  namespace: flux-system
+spec:
+  interval: 30m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  git:
+    checkout:
+      ref:
+        branch: main
+    commit:
+      author:
+        name: fluxcdbot
+        email: fluxcdbot@users.noreply.github.com
+      messageTemplate: |
+        chore(cert-manager): automated chart update
+
+        {{ range .Changed.Changes -}}
+        - {{ .OldValue }} -> {{ .NewValue }}
+        {{ end -}}
+    push:
+      branch: flux-updates/cert-manager
+  update:
+    path: ./clusters/my-cluster/image-automation/cert-manager
+    strategy: Setters
